@@ -5,14 +5,14 @@ import { getFacultyDbPool } from "@/lib/db/nodeResolver";
 import { ESTADOS, type EstadoAsistencia } from "@/lib/data";
 import { ejecutar, type EstadoAccion } from "./util";
 
-// Acciones del motor de asistencia (Fase 4) y firma de sesiones (Fase 5).
+// Acciones del motor de asistencia (100% locales en el nodo de facultad correspondiente).
 
 export type RegistroEntrada = { studentId: string; status: EstadoAsistencia; remarks?: string };
 
 /**
  * Guarda la lista de asistencia de una materia-grupo para una fecha.
  * Crea la sesión si no existe y hace UPSERT de cada registro dentro de una transacción
- * en el nodo de la facultad correspondiente.
+ * local en el nodo de la facultad correspondiente (incluyendo faculty_id para disjunción).
  *
  * @param facultad - Slug del nodo de base de datos a donde se enrutará la transacción
  * @param materiaGrupoId - Identificador de la materia asignada al grupo
@@ -39,23 +39,25 @@ export async function guardarAsistencia(
 
       // 2. Crear u obtener la sesión del día (bloqueándola para evitar escrituras concurrentes)
       const { rows } = await cliente.query<{ id: string; signed_off_at: Date | null }>(
-        `INSERT INTO attendance_sessions (group_subject_id, session_date) VALUES ($1, $2)
+        `INSERT INTO attendance_sessions (faculty_id, group_subject_id, session_date)
+         VALUES ($1, $2, $3)
          ON CONFLICT (group_subject_id, session_date) DO UPDATE SET session_date = EXCLUDED.session_date
          RETURNING id, signed_off_at`,
-        [materiaGrupoId, fecha]
+        [facultad, materiaGrupoId, fecha]
       );
       const sesion = rows[0];
       if (sesion.signed_off_at) throw new Error("La sesión ya fue firmada y no puede modificarse");
 
-      // 3. UPSERT masivo de los registros de asistencia
+      // 3. UPSERT masivo de los registros de asistencia con faculty_id explícito
       if (registros.length > 0) {
         await cliente.query(
-          `INSERT INTO attendance_records (session_id, student_id, status, remarks, updated_at)
-           SELECT $1, x.student_id, x.status::attendance_status, NULLIF(x.remarks, ''), NOW()
-             FROM unnest($2::uuid[], $3::text[], $4::text[]) AS x(student_id, status, remarks)
+          `INSERT INTO attendance_records (faculty_id, session_id, student_id, status, remarks, updated_at)
+           SELECT $1, $2, x.student_id, x.status::attendance_status, NULLIF(x.remarks, ''), NOW()
+             FROM unnest($3::uuid[], $4::text[], $5::text[]) AS x(student_id, status, remarks)
            ON CONFLICT (session_id, student_id)
            DO UPDATE SET status = EXCLUDED.status, remarks = EXCLUDED.remarks, updated_at = NOW()`,
           [
+            facultad,
             sesion.id,
             registros.map((r) => r.studentId),
             registros.map((r) => r.status),

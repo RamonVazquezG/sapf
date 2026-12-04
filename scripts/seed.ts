@@ -1,20 +1,70 @@
 /**
- * Carga datos de demostración en cada nodo de facultad activo.
- * Es idempotente gracias a ON CONFLICT. Uso: pnpm db:seed
+ * Carga datos de demostración en los 3 nodos de facultad activos (ingenieria, medicina, derecho)
+ * y sincroniza los fragmentos verticales de contacto en el Nodo 3 (catalog_db).
+ * Es idempotente gracias a ON CONFLICT. Uso: pnpm run seed (o pnpm db:seed)
  */
+import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 
-// Datos de ejemplo por facultad
-const DEMO: Record<string, { carrera: [string, string]; materias: [string, string, number][]; profesor: [string, string, string, string] }> = {
+type DemoFacultad = {
+  carrera: [string, string];
+  materias: [string, string, number][];
+  profesor: {
+    employee_number: string;
+    first_name: string;
+    last_name: string;
+    email: string;
+    phone: string;
+    office_location: string;
+  };
+};
+
+// Datos de ejemplo por facultad (3 nodos)
+const DEMO: Record<string, DemoFacultad> = {
   ingenieria: {
     carrera: ["ISC", "Ingeniería en Sistemas Computacionales"],
-    materias: [["CS101", "Programación I", 8], ["MA101", "Cálculo Diferencial", 6]],
-    profesor: ["E-1001", "Ana", "Torres", "ana.torres@uni.mx"],
+    materias: [
+      ["CS101", "Programación I", 8],
+      ["MA101", "Cálculo Diferencial", 6],
+    ],
+    profesor: {
+      employee_number: "E-1001",
+      first_name: "Ana",
+      last_name: "Torres",
+      email: "ana.torres@uni.mx",
+      phone: "555-100-1001",
+      office_location: "Edificio A, Cubículo 12",
+    },
   },
   medicina: {
     carrera: ["MED", "Médico Cirujano"],
-    materias: [["AN101", "Anatomía I", 10], ["BQ101", "Bioquímica", 8]],
-    profesor: ["E-2001", "Luis", "Ramírez", "luis.ramirez@uni.mx"],
+    materias: [
+      ["AN101", "Anatomía I", 10],
+      ["BQ101", "Bioquímica", 8],
+    ],
+    profesor: {
+      employee_number: "E-2001",
+      first_name: "Luis",
+      last_name: "Ramírez",
+      email: "luis.ramirez@uni.mx",
+      phone: "555-200-2001",
+      office_location: "Edificio B, Laboratorio 4",
+    },
+  },
+  derecho: {
+    carrera: ["DER", "Licenciatura en Derecho"],
+    materias: [
+      ["DE101", "Derecho Constitucional", 8],
+      ["DE102", "Derecho Civil I", 8],
+    ],
+    profesor: {
+      employee_number: "E-3001",
+      first_name: "Carlos",
+      last_name: "Mendoza",
+      email: "carlos.mendoza@uni.mx",
+      phone: "555-300-3001",
+      office_location: "Edificio C, Despacho 7",
+    },
   },
 };
 
@@ -23,51 +73,132 @@ const APELLIDOS = ["García", "Hernández", "López", "Martínez", "Pérez", "S�
 
 async function main() {
   const catalogo = new Pool({
-    connectionString: process.env.CATALOG_DATABASE_URL ?? "postgres://postgres:root_password@localhost:5432/catalog_db",
+    connectionString:
+      process.env.CATALOG_DATABASE_URL ?? "postgres://postgres:root_password@100.64.0.3:5432/catalog_db",
   });
-  const { rows: nodos } = await catalogo.query("SELECT * FROM faculties WHERE is_active = true");
-  await catalogo.end();
+  const { rows: nodos } = await catalogo.query("SELECT * FROM faculties WHERE is_active = true ORDER BY id");
 
-  for (const n of nodos) {
-    const demo = DEMO[n.id];
-    if (!demo) continue;
-    const db = new Pool({ host: n.db_host, port: n.db_port, database: n.db_name, user: n.db_user, password: n.db_password });
+  try {
+    for (const n of nodos) {
+      const demo = DEMO[n.id];
+      if (!demo) continue;
+      const db = new Pool({
+        host: n.db_host,
+        port: n.db_port,
+        database: n.db_name,
+        user: n.db_user,
+        password: n.db_password,
+        connectionTimeoutMillis: 5000,
+      });
 
-    // 1. Carrera, grupo y profesor
-    const carrera = (await db.query(
-      `INSERT INTO degree_programs (code, name) VALUES ($1, $2)
-       ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name RETURNING id`, demo.carrera)).rows[0].id;
-    let grupo = (await db.query("SELECT id FROM groups WHERE degree_program_id = $1 AND code = '101'", [carrera])).rows[0]?.id;
-    grupo ??= (await db.query("INSERT INTO groups (degree_program_id, code, academic_term) VALUES ($1, '101', '2026-2') RETURNING id", [carrera])).rows[0].id;
-    const profesor = (await db.query(
-      `INSERT INTO professors (employee_number, first_name, last_name, email) VALUES ($1, $2, $3, $4)
-       ON CONFLICT (employee_number) DO UPDATE SET email = EXCLUDED.email RETURNING id`, demo.profesor)).rows[0].id;
+      try {
+        // 1. Carrera y grupo con faculty_id explícito
+        const carrera = (
+          await db.query(
+            `INSERT INTO degree_programs (faculty_id, code, name) VALUES ($1, $2, $3)
+             ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name RETURNING id`,
+            [n.id, demo.carrera[0], demo.carrera[1]]
+          )
+        ).rows[0].id;
 
-    // 2. Alumnos con matrícula derivada del slug de la facultad
-    const alumnos: string[] = [];
-    for (let i = 0; i < NOMBRES.length; i++) {
-      const mat = `${n.id.slice(0, 3).toUpperCase()}26${String(i + 1).padStart(3, "0")}`;
-      alumnos.push((await db.query(
-        `INSERT INTO students (enrollment_number, first_name, last_name, email) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (enrollment_number) DO UPDATE SET first_name = EXCLUDED.first_name RETURNING id`,
-        [mat, NOMBRES[i], APELLIDOS[i], `${mat.toLowerCase()}@alumnos.uni.mx`])).rows[0].id);
+        let grupo = (
+          await db.query("SELECT id FROM groups WHERE degree_program_id = $1 AND code = '101'", [carrera])
+        ).rows[0]?.id;
+        grupo ??= (
+          await db.query(
+            `INSERT INTO groups (faculty_id, degree_program_id, code, academic_term)
+             VALUES ($1, $2, '101', '2026-2') RETURNING id`,
+            [n.id, carrera]
+          )
+        ).rows[0].id;
+
+        // 2. Profesor (escritura distribuida: fragmento académico en facultad + contacto en Nodo 3)
+        const nuevoProfId = randomUUID();
+        const profesor = (
+          await db.query(
+            `INSERT INTO professors_academic (id, faculty_id, employee_number, first_name, last_name)
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (employee_number) DO UPDATE SET first_name = EXCLUDED.first_name
+             RETURNING id`,
+            [nuevoProfId, n.id, demo.profesor.employee_number, demo.profesor.first_name, demo.profesor.last_name]
+          )
+        ).rows[0].id;
+
+        await catalogo.query(
+          `INSERT INTO professors_contact (professor_id, faculty_id, email, phone, office_location)
+           VALUES ($1, $2, $3, $4, $5)
+           ON CONFLICT (professor_id) DO UPDATE
+             SET email = EXCLUDED.email, phone = EXCLUDED.phone,
+                 office_location = EXCLUDED.office_location, updated_at = NOW()`,
+          [profesor, n.id, demo.profesor.email, demo.profesor.phone, demo.profesor.office_location]
+        );
+
+        // 3. Alumnos (escritura distribuida: fragmento académico en facultad + contacto en Nodo 3)
+        const alumnos: string[] = [];
+        for (let i = 0; i < NOMBRES.length; i++) {
+          const mat = `${n.id.slice(0, 3).toUpperCase()}26${String(i + 1).padStart(3, "0")}`;
+          const nuevoAlumnoId = randomUUID();
+          const alumnoId: string = (
+            await db.query(
+              `INSERT INTO students_academic (id, faculty_id, enrollment_number, first_name, last_name)
+               VALUES ($1, $2, $3, $4, $5)
+               ON CONFLICT (enrollment_number) DO UPDATE SET first_name = EXCLUDED.first_name
+               RETURNING id`,
+              [nuevoAlumnoId, n.id, mat, NOMBRES[i], APELLIDOS[i]]
+            )
+          ).rows[0].id;
+
+          await catalogo.query(
+            `INSERT INTO students_contact (student_id, faculty_id, email, phone, address, emergency_contact)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (student_id) DO UPDATE
+               SET email = EXCLUDED.email, phone = EXCLUDED.phone, updated_at = NOW()`,
+            [
+              alumnoId,
+              n.id,
+              `${mat.toLowerCase()}@alumnos.uni.mx`,
+              `555-${String(i + 1).padStart(3, "0")}-${mat.slice(-3)}`,
+              `Av. Universidad #${100 + i}, Campus ${n.id}`,
+              `Tutor de ${NOMBRES[i]} (${APELLIDOS[i]})`,
+            ]
+          );
+          alumnos.push(alumnoId);
+        }
+
+        // 4. Materias asignadas al grupo e inscripción de todos los alumnos
+        for (const [code, name, credits] of demo.materias) {
+          let materia = (await db.query("SELECT id FROM subjects WHERE code = $1", [code])).rows[0]?.id;
+          materia ??= (
+            await db.query(
+              `INSERT INTO subjects (faculty_id, code, name, credits) VALUES ($1, $2, $3, $4) RETURNING id`,
+              [n.id, code, name, credits]
+            )
+          ).rows[0].id;
+
+          const gs = (
+            await db.query(
+              `INSERT INTO group_subjects (faculty_id, group_id, subject_id, professor_id, schedule_json)
+               VALUES ($1, $2, $3, $4, '[{"day":"Lunes","start":"08:00","end":"10:00"}]')
+               ON CONFLICT (group_id, subject_id) DO UPDATE SET professor_id = EXCLUDED.professor_id
+               RETURNING id`,
+              [n.id, grupo, materia, profesor]
+            )
+          ).rows[0].id;
+
+          await db.query(
+            `INSERT INTO student_enrollments (faculty_id, student_id, group_subject_id)
+             SELECT $1, unnest($2::uuid[]), $3 ON CONFLICT DO NOTHING`,
+            [n.id, alumnos, gs]
+          );
+        }
+
+        console.log(`✔ Datos de demostración cargados en ${n.id} (académicos + contacto en Nodo 3)`);
+      } finally {
+        await db.end();
+      }
     }
-
-    // 3. Materias asignadas al grupo e inscripción de todos los alumnos
-    for (const [code, name, credits] of demo.materias) {
-      let materia = (await db.query("SELECT id FROM subjects WHERE code = $1", [code])).rows[0]?.id;
-      materia ??= (await db.query("INSERT INTO subjects (code, name, credits) VALUES ($1, $2, $3) RETURNING id", [code, name, credits])).rows[0].id;
-      const gs = (await db.query(
-        `INSERT INTO group_subjects (group_id, subject_id, professor_id, schedule_json)
-         VALUES ($1, $2, $3, '[{"day":"Lunes","start":"08:00","end":"10:00"}]')
-         ON CONFLICT (group_id, subject_id) DO UPDATE SET professor_id = EXCLUDED.professor_id RETURNING id`,
-        [grupo, materia, profesor])).rows[0].id;
-      await db.query(
-        `INSERT INTO student_enrollments (student_id, group_subject_id)
-         SELECT unnest($1::uuid[]), $2 ON CONFLICT DO NOTHING`, [alumnos, gs]);
-    }
-    await db.end();
-    console.log(`✔ Datos de demostración cargados en ${n.id}`);
+  } finally {
+    await catalogo.end();
   }
 }
 

@@ -1,7 +1,8 @@
-# Infraestructura distribuida de bases de datos: un nodo catálogo + un nodo por facultad.
-# Los scripts de db/ se ejecutan automáticamente la primera vez que se crea cada volumen.
+# Entorno OPCIONAL de desarrollo local con 3 nodos de facultad + catálogo.
+# En producción el sistema se despliega en 3 máquinas físicas con PostgreSQL nativo
+# conectadas mediante Tailscale VPN (100.64.0.0/10); ver README.md.
 services:
-  # Base de datos central para catálogo de facultades y registro de nodos
+  # Nodo 3 (plano de control): Catálogo global + fragmentos verticales de contacto
   db-catalog:
     image: postgres:16-alpine
     container_name: unov_db_catalog
@@ -58,7 +59,27 @@ services:
       timeout: 3s
       retries: 10
 
+  # Nodo 3 (facultad): Base de datos para Facultad de Derecho
+  db-faculty-derecho:
+    image: postgres:16-alpine
+    container_name: unov_db_derecho
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres_password
+      POSTGRES_DB: faculty_derecho_db
+    ports:
+      - "5435:5432"
+    volumes:
+      - derecho_data:/var/lib/postgresql/data
+      - ./db/faculty.sql:/docker-entrypoint-initdb.d/01_faculty.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d faculty_derecho_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 volumes:
   catalog_data:
   ingenieria_data:
   medicina_data:
+  derecho_data:

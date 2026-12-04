@@ -26,7 +26,7 @@ export async function GET(_req: Request, ctx: RouteContext<"/[facultySlug]/[prog
     `SELECT st.id, st.enrollment_number, st.last_name || ', ' || st.first_name AS nombre,
             jsonb_object_agg(r.session_id, r.status) FILTER (WHERE r.id IS NOT NULL) AS estados
        FROM student_enrollments se
-       JOIN students st ON st.id = se.student_id
+       JOIN students_academic st ON st.id = se.student_id
        LEFT JOIN attendance_records r ON r.student_id = st.id
              AND r.session_id IN (SELECT id FROM attendance_sessions WHERE group_subject_id = $1)
       WHERE se.group_subject_id = $1
