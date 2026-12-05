@@ -1,19 +1,28 @@
 -- ============================================================================
 -- CONFIGURACIÓN DE POSTGRES_FDW EN NODO 3 (catalog_db) PARA VISTAS GLOBALES
+-- Rama de simulación Docker: IPs de la red virtual sapf_ddbs_net (172.28.0.0/24)
 -- ============================================================================
 CREATE EXTENSION IF NOT EXISTS postgres_fdw;
 
--- Servidores remotos apuntando a las IPs de Tailscale
+-- El tipo enumerado attendance_status debe existir en catalog_db para que
+-- IMPORT FOREIGN SCHEMA pueda importar la tabla remota attendance_records.
+DO $$ BEGIN
+    CREATE TYPE attendance_status AS ENUM ('PRESENTE', 'AUSENTE', 'RETARDO', 'JUSTIFICADO');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+-- Servidores remotos apuntando a las IPs internas de los contenedores Docker
+-- (equivalente a las IPs 100.64.0.x de Tailscale en producción)
 CREATE SERVER IF NOT EXISTS srv_ingenieria FOREIGN DATA WRAPPER postgres_fdw
-    OPTIONS (host '100.64.0.1', port '5432', dbname 'faculty_ingenieria_db');
+    OPTIONS (host '172.28.0.11', port '5432', dbname 'faculty_ingenieria_db');
 
 CREATE SERVER IF NOT EXISTS srv_medicina FOREIGN DATA WRAPPER postgres_fdw
-    OPTIONS (host '100.64.0.2', port '5432', dbname 'faculty_medicina_db');
+    OPTIONS (host '172.28.0.12', port '5432', dbname 'faculty_medicina_db');
 
 CREATE SERVER IF NOT EXISTS srv_derecho FOREIGN DATA WRAPPER postgres_fdw
-    OPTIONS (host '100.64.0.3', port '5432', dbname 'faculty_derecho_db');
+    OPTIONS (host '172.28.0.14', port '5432', dbname 'faculty_derecho_db');
 
--- Mapeo de usuarios (ajustar credenciales en producción)
+-- Mapeo de usuarios
 CREATE USER MAPPING IF NOT EXISTS FOR postgres SERVER srv_ingenieria
     OPTIONS (user 'postgres', password 'postgres_password');
 CREATE USER MAPPING IF NOT EXISTS FOR postgres SERVER srv_medicina
@@ -21,12 +30,16 @@ CREATE USER MAPPING IF NOT EXISTS FOR postgres SERVER srv_medicina
 CREATE USER MAPPING IF NOT EXISTS FOR postgres SERVER srv_derecho
     OPTIONS (user 'postgres', password 'postgres_password');
 
--- Esquemas remotos locales
-CREATE SCHEMA IF NOT EXISTS fdw_ingenieria;
-CREATE SCHEMA IF NOT EXISTS fdw_medicina;
-CREATE SCHEMA IF NOT EXISTS fdw_derecho;
+-- Recrear esquemas remotos locales para garantizar idempotencia en IMPORT FOREIGN SCHEMA
+DROP SCHEMA IF EXISTS fdw_ingenieria CASCADE;
+DROP SCHEMA IF EXISTS fdw_medicina CASCADE;
+DROP SCHEMA IF EXISTS fdw_derecho CASCADE;
 
--- Importar tablas fragmentadas de cada nodo
+CREATE SCHEMA fdw_ingenieria;
+CREATE SCHEMA fdw_medicina;
+CREATE SCHEMA fdw_derecho;
+
+-- Importar tablas fragmentadas de cada nodo remoto
 IMPORT FOREIGN SCHEMA public LIMIT TO (students_academic, professors_academic, attendance_sessions, attendance_records)
     FROM SERVER srv_ingenieria INTO fdw_ingenieria;
 

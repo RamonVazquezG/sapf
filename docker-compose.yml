@@ -1,6 +1,9 @@
-# Entorno OPCIONAL de desarrollo local con 3 nodos de facultad + catálogo.
-# En producción el sistema se despliega en 3 máquinas físicas con PostgreSQL nativo
-# conectadas mediante Tailscale VPN (100.64.0.0/10); ver README.md.
+# Simulación Docker de la Fase 3 (Arquitectura DDBS de 3 Nodos + Red Malla Virtual).
+# Red virtual sapf_ddbs_net (172.28.0.0/24) emula la red Tailscale (100.64.0.0/10):
+#   - Nodo 1 (Ingeniería): 172.28.0.11 (host: localhost:5433)
+#   - Nodo 2 (Medicina):   172.28.0.12 (host: localhost:5434)
+#   - Nodo 3 (Catálogo):   172.28.0.13 (host: localhost:5432)
+#   - Nodo 3 (Derecho):    172.28.0.14 (host: localhost:5435)
 services:
   # Nodo 3 (plano de control): Catálogo global + fragmentos verticales de contacto
   db-catalog:
@@ -11,10 +14,13 @@ services:
       POSTGRES_PASSWORD: root_password
       POSTGRES_DB: catalog_db
     ports:
-      - "5432:5432"
+      - "5436:5432"
     volumes:
-      - catalog_data:/var/lib/postgresql/data
+      - catalog_ddbs_data:/var/lib/postgresql/data
       - ./db/catalog.sql:/docker-entrypoint-initdb.d/01_catalog.sql:ro
+    networks:
+      sapf_ddbs_net:
+        ipv4_address: 172.28.0.13
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d catalog_db"]
       interval: 5s
@@ -32,8 +38,11 @@ services:
     ports:
       - "5433:5432"
     volumes:
-      - ingenieria_data:/var/lib/postgresql/data
+      - ingenieria_ddbs_data:/var/lib/postgresql/data
       - ./db/faculty.sql:/docker-entrypoint-initdb.d/01_faculty.sql:ro
+    networks:
+      sapf_ddbs_net:
+        ipv4_address: 172.28.0.11
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d faculty_ingenieria_db"]
       interval: 5s
@@ -51,8 +60,11 @@ services:
     ports:
       - "5434:5432"
     volumes:
-      - medicina_data:/var/lib/postgresql/data
+      - medicina_ddbs_data:/var/lib/postgresql/data
       - ./db/faculty.sql:/docker-entrypoint-initdb.d/01_faculty.sql:ro
+    networks:
+      sapf_ddbs_net:
+        ipv4_address: 172.28.0.12
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d faculty_medicina_db"]
       interval: 5s
@@ -70,16 +82,26 @@ services:
     ports:
       - "5435:5432"
     volumes:
-      - derecho_data:/var/lib/postgresql/data
+      - derecho_ddbs_data:/var/lib/postgresql/data
       - ./db/faculty.sql:/docker-entrypoint-initdb.d/01_faculty.sql:ro
+    networks:
+      sapf_ddbs_net:
+        ipv4_address: 172.28.0.14
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d faculty_derecho_db"]
       interval: 5s
       timeout: 3s
       retries: 10
 
+networks:
+  sapf_ddbs_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
 volumes:
-  catalog_data:
-  ingenieria_data:
-  medicina_data:
-  derecho_data:
+  catalog_ddbs_data:
+  ingenieria_ddbs_data:
+  medicina_ddbs_data:
+  derecho_ddbs_data:
