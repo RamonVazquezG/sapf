@@ -1,6 +1,8 @@
 /**
  * Carga datos de demostración en los 3 nodos de facultad activos (ingenieria, medicina, derecho)
  * y sincroniza los fragmentos verticales de contacto en el Nodo 3 (catalog_db).
+ * Incluye materias y sesiones de asistencia compatibles con db/Querys Distribuidos/
+ * (BD-301, BDD-161, MED-205, fechas 2026-12-03 y 2026-12-06).
  * Es idempotente gracias a ON CONFLICT. Uso: pnpm run seed (o pnpm db:seed)
  */
 import { randomUUID } from "node:crypto";
@@ -19,11 +21,13 @@ type DemoFacultad = {
   };
 };
 
-// Datos de ejemplo por facultad (3 nodos)
+// Datos de ejemplo por facultad (3 nodos) alineados con db/Querys Distribuidos/
 const DEMO: Record<string, DemoFacultad> = {
   ingenieria: {
     carrera: ["ISC", "Ingeniería en Sistemas Computacionales"],
     materias: [
+      ["BD-301", "Bases de Datos Distribuidas", 8],
+      ["BDD-161", "Taller de Bases de Datos Distribuidas", 6],
       ["CS101", "Programación I", 8],
       ["MA101", "Cálculo Diferencial", 6],
     ],
@@ -39,6 +43,7 @@ const DEMO: Record<string, DemoFacultad> = {
   medicina: {
     carrera: ["MED", "Médico Cirujano"],
     materias: [
+      ["MED-205", "Fisiología Médica", 10],
       ["AN101", "Anatomía I", 10],
       ["BQ101", "Bioquímica", 8],
     ],
@@ -70,6 +75,9 @@ const DEMO: Record<string, DemoFacultad> = {
 
 const NOMBRES = ["Sofía", "Mateo", "Valentina", "Santiago", "Camila", "Diego", "Regina", "Emiliano"];
 const APELLIDOS = ["García", "Hernández", "López", "Martínez", "Pérez", "Sánchez", "Romero", "Flores"];
+// Fechas de prueba usadas en db/Querys Distribuidos/
+const FECHAS_DEMO = ["2026-12-03", "2026-12-06"];
+const ESTADOS_PATRON = ["AUSENTE", "PRESENTE", "AUSENTE", "RETARDO", "PRESENTE", "JUSTIFICADO", "AUSENTE", "PRESENTE"] as const;
 
 async function main() {
   const catalogo = new Pool({
@@ -165,8 +173,9 @@ async function main() {
           alumnos.push(alumnoId);
         }
 
-        // 4. Materias asignadas al grupo e inscripción de todos los alumnos
-        for (const [code, name, credits] of demo.materias) {
+        // 4. Materias asignadas al grupo, inscripción de alumnos y sesiones de asistencia de prueba
+        for (let mIdx = 0; mIdx < demo.materias.length; mIdx++) {
+          const [code, name, credits] = demo.materias[mIdx];
           let materia = (await db.query("SELECT id FROM subjects WHERE code = $1", [code])).rows[0]?.id;
           materia ??= (
             await db.query(
@@ -190,9 +199,34 @@ async function main() {
              SELECT $1, unnest($2::uuid[]), $3 ON CONFLICT DO NOTHING`,
             [n.id, alumnos, gs]
           );
+
+          // Poblar sesiones en 2026-12-03 y 2026-12-06 para la materia principal de cada facultad
+          // (y para BDD-161 en Ingeniería) para que las consultas distribuidas devuelvan filas.
+          if (mIdx === 0 || code === "BDD-161") {
+            for (const fecha of FECHAS_DEMO) {
+              const sesionId = (
+                await db.query(
+                  `INSERT INTO attendance_sessions (faculty_id, group_subject_id, session_date)
+                   VALUES ($1, $2, $3::date)
+                   ON CONFLICT (group_subject_id, session_date) DO UPDATE SET session_date = EXCLUDED.session_date
+                   RETURNING id`,
+                  [n.id, gs, fecha]
+                )
+              ).rows[0].id;
+
+              for (let i = 0; i < alumnos.length; i++) {
+                await db.query(
+                  `INSERT INTO attendance_records (faculty_id, session_id, student_id, status, remarks)
+                   VALUES ($1, $2, $3, $4::attendance_status, $5)
+                   ON CONFLICT (session_id, student_id) DO NOTHING`,
+                  [n.id, sesionId, alumnos[i], ESTADOS_PATRON[i % ESTADOS_PATRON.length], `Registro demo ${code}`]
+                );
+              }
+            }
+          }
         }
 
-        console.log(`✔ Datos de demostración cargados en ${n.id} (académicos + contacto en Nodo 3)`);
+        console.log(`✔ Datos de demostración cargados en ${n.id} (académicos + sesiones + contacto en Nodo 3)`);
       } finally {
         await db.end();
       }

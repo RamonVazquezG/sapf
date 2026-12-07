@@ -64,6 +64,11 @@ CREATE TABLE IF NOT EXISTS students_academic (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
+-- Vista de compatibilidad para los queries distribuidos (AlternativasConsulta1/2/3.sql)
+CREATE OR REPLACE VIEW students_acad AS
+SELECT id, faculty_id, enrollment_number, first_name, last_name, created_at
+FROM students_academic;
+
 -- 7. Inscripciones de alumnos (Horizontal Derivada)
 CREATE TABLE IF NOT EXISTS student_enrollments (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

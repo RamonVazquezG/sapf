@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS faculties (
 INSERT INTO faculties (id, name, db_host, db_port, db_name, db_user, db_password) VALUES
     ('ingenieria', 'Facultad de Ingeniería', 'localhost', 5433, 'faculty_ingenieria_db', 'postgres', 'postgres_password'),
     ('medicina',   'Facultad de Medicina',   'localhost', 5434, 'faculty_medicina_db',   'postgres', 'postgres_password'),
-    ('derecho',    'Facultad de Derecho',    'localhost', 5435, 'faculty_derecho_db',    'postgres', 'postgres_password')
+    ('derecho',    'Facultad de Derecho',    'localhost', 5436, 'catalog_db',            'postgres', 'root_password')
 ON CONFLICT (id) DO NOTHING;
 
 -- 2. FRAGMENTO VERTICAL GLOBAL: Datos de Contacto/Admin de Profesores
@@ -48,3 +48,16 @@ CREATE TABLE IF NOT EXISTS students_contact (
 
 CREATE INDEX IF NOT EXISTS idx_students_contact_faculty ON students_contact(faculty_id);
 CREATE INDEX IF NOT EXISTS idx_professors_contact_faculty ON professors_contact(faculty_id);
+
+-- Vista de compatibilidad para los queries distribuidos (AlternativasConsulta1/2/3.sql)
+-- Expone student_id como id para coincidir con fdw_central.students_admin y public.students_admin
+CREATE OR REPLACE VIEW students_admin AS
+SELECT
+    student_id AS id,
+    faculty_id,
+    email,
+    phone,
+    address,
+    emergency_contact,
+    updated_at
+FROM students_contact;

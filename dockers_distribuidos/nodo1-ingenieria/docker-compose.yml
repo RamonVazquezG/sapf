@@ -1,0 +1,27 @@
+# ============================================================================
+# NODO 1 (PC 1): Facultad de Ingeniería
+# Ejecutar en la máquina asignada a Ingeniería con Tailscale activo.
+# ============================================================================
+services:
+  db-nodo1-ingenieria:
+    image: postgres:16-alpine
+    container_name: sapf_nodo1_ingenieria
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-postgres_password}
+      POSTGRES_DB: faculty_ingenieria_db
+    ports:
+      # Recomendado: definir TAILSCALE_IP en .env para exponer 5432 solo en la VPN Tailscale
+      - "${TAILSCALE_IP:-0.0.0.0}:${PG_PORT:-5432}:5432"
+    volumes:
+      - nodo1_ingenieria_data:/var/lib/postgresql/data
+      - ./init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d faculty_ingenieria_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  nodo1_ingenieria_data:

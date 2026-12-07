@@ -1,11 +1,10 @@
-# Simulación Docker de la Fase 3 (Arquitectura DDBS de 3 Nodos + Red Malla Virtual).
+# Simulación local de la arquitectura DDBS de 3 Nodos (1 contenedor por PC física).
 # Red virtual sapf_ddbs_net (172.28.0.0/24) emula la red Tailscale (100.64.0.0/10):
-#   - Nodo 1 (Ingeniería): 172.28.0.11 (host: localhost:5433)
-#   - Nodo 2 (Medicina):   172.28.0.12 (host: localhost:5434)
-#   - Nodo 3 (Catálogo):   172.28.0.13 (host: localhost:5432)
-#   - Nodo 3 (Derecho):    172.28.0.14 (host: localhost:5435)
+#   - Nodo 1 (Ingeniería):       172.28.0.11 (host: localhost:5433)
+#   - Nodo 2 (Medicina):         172.28.0.12 (host: localhost:5434)
+#   - Nodo 3 (Central + Derecho):172.28.0.13 (host: localhost:5436)
 services:
-  # Nodo 3 (plano de control): Catálogo global + fragmentos verticales de contacto
+  # Nodo 3: Catálogo global + fragmentos verticales (students_admin) + Facultad de Derecho
   db-catalog:
     image: postgres:16-alpine
     container_name: unov_db_catalog
@@ -16,8 +15,9 @@ services:
     ports:
       - "5436:5432"
     volumes:
-      - catalog_ddbs_data:/var/lib/postgresql/data
+      - catalog_3nodos_data:/var/lib/postgresql/data
       - ./db/catalog.sql:/docker-entrypoint-initdb.d/01_catalog.sql:ro
+      - ./db/faculty.sql:/docker-entrypoint-initdb.d/02_faculty_derecho.sql:ro
     networks:
       sapf_ddbs_net:
         ipv4_address: 172.28.0.13
@@ -38,7 +38,7 @@ services:
     ports:
       - "5433:5432"
     volumes:
-      - ingenieria_ddbs_data:/var/lib/postgresql/data
+      - ingenieria_3nodos_data:/var/lib/postgresql/data
       - ./db/faculty.sql:/docker-entrypoint-initdb.d/01_faculty.sql:ro
     networks:
       sapf_ddbs_net:
@@ -60,35 +60,13 @@ services:
     ports:
       - "5434:5432"
     volumes:
-      - medicina_ddbs_data:/var/lib/postgresql/data
+      - medicina_3nodos_data:/var/lib/postgresql/data
       - ./db/faculty.sql:/docker-entrypoint-initdb.d/01_faculty.sql:ro
     networks:
       sapf_ddbs_net:
         ipv4_address: 172.28.0.12
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d faculty_medicina_db"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-
-  # Nodo 3 (facultad): Base de datos para Facultad de Derecho
-  db-faculty-derecho:
-    image: postgres:16-alpine
-    container_name: unov_db_derecho
-    environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres_password
-      POSTGRES_DB: faculty_derecho_db
-    ports:
-      - "5435:5432"
-    volumes:
-      - derecho_ddbs_data:/var/lib/postgresql/data
-      - ./db/faculty.sql:/docker-entrypoint-initdb.d/01_faculty.sql:ro
-    networks:
-      sapf_ddbs_net:
-        ipv4_address: 172.28.0.14
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d faculty_derecho_db"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -101,7 +79,6 @@ networks:
         - subnet: 172.28.0.0/24
 
 volumes:
-  catalog_ddbs_data:
-  ingenieria_ddbs_data:
-  medicina_ddbs_data:
-  derecho_ddbs_data:
+  catalog_3nodos_data:
+  ingenieria_3nodos_data:
+  medicina_3nodos_data:

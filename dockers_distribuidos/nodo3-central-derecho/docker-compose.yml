@@ -1,0 +1,28 @@
+# ============================================================================
+# NODO 3 (PC 3): Sede Central (Catálogo + Fragmentos Verticales) + Facultad de Derecho
+# Aloja catalog_db con el catálogo global, students_admin/professors_contact
+# y las tablas locales de Derecho (cumple 100% con AlternativasConsulta3.sql).
+# ============================================================================
+services:
+  db-nodo3-central-derecho:
+    image: postgres:16-alpine
+    container_name: sapf_nodo3_central_derecho
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-root_password}
+      POSTGRES_DB: catalog_db
+    ports:
+      # Recomendado: definir TAILSCALE_IP en .env para exponer 5432 solo en la VPN Tailscale
+      - "${TAILSCALE_IP:-0.0.0.0}:${PG_PORT:-5432}:5432"
+    volumes:
+      - nodo3_central_derecho_data:/var/lib/postgresql/data
+      - ./init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d catalog_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  nodo3_central_derecho_data:
