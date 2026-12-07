@@ -1,13 +1,13 @@
 -- ============================================================================
--- NODO 3 (PC 3): CATÁLOGO GLOBAL Y FRAGMENTOS VERTICALES ADMINISTRATIVOS
--- Base de datos: catalog_db (también aloja la Facultad de Derecho en 02_faculty_derecho.sql)
+-- NODO 3 (PC 3 - 100.99.227.13): CATÁLOGO GLOBAL Y FRAGMENTOS VERTICALES
+-- Base de datos: catalog_db (también aloja la Facultad de Derecho)
 -- ============================================================================
 
--- 1. Catálogo de Nodos/Facultades
+-- 1. Catálogo de Nodos/Facultades con las IPs reales de Tailscale
 CREATE TABLE IF NOT EXISTS faculties (
     id VARCHAR(64) PRIMARY KEY,       -- 'ingenieria', 'medicina', 'derecho'
     name VARCHAR(255) NOT NULL,
-    db_host VARCHAR(255) NOT NULL,    -- IP Tailscale real (actualizada por fdw_nodo3.sql)
+    db_host VARCHAR(255) NOT NULL,    -- IP Tailscale de cada PC
     db_port INT DEFAULT 5432,
     db_name VARCHAR(128) NOT NULL,
     db_user VARCHAR(128) NOT NULL,
@@ -16,11 +16,11 @@ CREATE TABLE IF NOT EXISTS faculties (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
--- Semilla inicial (las IPs reales de Tailscale se actualizan al correr fdw_nodo3.sql)
+-- Semilla con las IPs reales de Tailscale de los 3 nodos
 INSERT INTO faculties (id, name, db_host, db_port, db_name, db_user, db_password) VALUES
-    ('ingenieria', 'Facultad de Ingeniería', '100.64.0.1', 5432, 'faculty_ingenieria_db', 'postgres', 'postgres_password'),
-    ('medicina',   'Facultad de Medicina',   '100.64.0.2', 5432, 'faculty_medicina_db',   'postgres', 'postgres_password'),
-    ('derecho',    'Facultad de Derecho',    '100.64.0.3', 5432, 'catalog_db',            'postgres', 'root_password')
+    ('ingenieria', 'Facultad de Ingeniería', '100.104.58.102', 5432, 'faculty_ingenieria_db', 'postgres', 'postgres_password'),
+    ('medicina',   'Facultad de Medicina',   '100.133.55.24',  5432, 'faculty_medicina_db',   'postgres', 'postgres_password'),
+    ('derecho',    'Facultad de Derecho',    '100.99.227.13',  5432, 'catalog_db',            'postgres', 'root_password')
 ON CONFLICT (id) DO NOTHING;
 
 -- 2. FRAGMENTO VERTICAL GLOBAL: Datos de Contacto/Admin de Profesores

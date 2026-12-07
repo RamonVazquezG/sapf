@@ -1,35 +1,33 @@
 -- ============================================================================
--- CONFIGURACIÓN DE POSTGRES_FDW Y CATÁLOGO EN NODO 3 (Sede Central + Derecho)
--- 1. Actualiza las IPs reales de Tailscale en la tabla faculties.
--- 2. Crea fdw_nodo1 (Ingeniería) y fdw_nodo2 (Medicina) para AlternativasConsulta3.sql.
--- 3. Crea las vistas globales global_students y global_professors.
+-- CONFIGURACIÓN DE POSTGRES_FDW Y CATÁLOGO EN NODO 3 (100.99.227.13)
+--   - Nodo 1 (Ingeniería): 100.104.58.102:5432
+--   - Nodo 2 (Medicina):   100.133.55.24:5432
+--   - Nodo 3 (Central + Derecho): 100.99.227.13:5432
 --
--- Uso (reemplazar con las IPs Tailscale reales de los 3 compañeros):
---   docker exec -i sapf_nodo3_central_derecho psql -U postgres -d catalog_db \
---     -v nodo1_ip=100.64.0.1 -v nodo2_ip=100.64.0.2 -v nodo3_ip=100.64.0.3 \
---     -v nodo1_pass=postgres_password -v nodo2_pass=postgres_password < fdw_nodo3.sql
+-- Uso en PC 3 (100.99.227.13):
+--   docker exec -i sapf_nodo3_central_derecho psql -U postgres -d catalog_db < fdw_nodo3.sql
 -- ============================================================================
 
--- 1. Actualizar catálogo global con las IPs reales de Tailscale
-UPDATE faculties SET db_host = :'nodo1_ip', db_password = :'nodo1_pass' WHERE id = 'ingenieria';
-UPDATE faculties SET db_host = :'nodo2_ip', db_password = :'nodo2_pass' WHERE id = 'medicina';
-UPDATE faculties SET db_host = :'nodo3_ip', db_name = 'catalog_db'      WHERE id = 'derecho';
+-- 1. Asegurar las IPs reales de Tailscale en el catálogo global
+UPDATE faculties SET db_host = '100.104.58.102', db_port = 5432, db_password = 'postgres_password' WHERE id = 'ingenieria';
+UPDATE faculties SET db_host = '100.133.55.24',  db_port = 5432, db_password = 'postgres_password' WHERE id = 'medicina';
+UPDATE faculties SET db_host = '100.99.227.13',  db_port = 5432, db_name = 'catalog_db', db_password = 'root_password' WHERE id = 'derecho';
 
 -- 2. Configurar postgres_fdw hacia Nodo 1 (Ingeniería) y Nodo 2 (Medicina)
 CREATE EXTENSION IF NOT EXISTS postgres_fdw;
 
 DROP SERVER IF EXISTS srv_nodo1 CASCADE;
 CREATE SERVER srv_nodo1 FOREIGN DATA WRAPPER postgres_fdw
-    OPTIONS (host :'nodo1_ip', port '5432', dbname 'faculty_ingenieria_db');
+    OPTIONS (host '100.104.58.102', port '5432', dbname 'faculty_ingenieria_db');
 
 DROP SERVER IF EXISTS srv_nodo2 CASCADE;
 CREATE SERVER srv_nodo2 FOREIGN DATA WRAPPER postgres_fdw
-    OPTIONS (host :'nodo2_ip', port '5432', dbname 'faculty_medicina_db');
+    OPTIONS (host '100.133.55.24', port '5432', dbname 'faculty_medicina_db');
 
 CREATE USER MAPPING FOR postgres SERVER srv_nodo1
-    OPTIONS (user 'postgres', password :'nodo1_pass');
+    OPTIONS (user 'postgres', password 'postgres_password');
 CREATE USER MAPPING FOR postgres SERVER srv_nodo2
-    OPTIONS (user 'postgres', password :'nodo2_pass');
+    OPTIONS (user 'postgres', password 'postgres_password');
 
 DROP SCHEMA IF EXISTS fdw_nodo1 CASCADE;
 DROP SCHEMA IF EXISTS fdw_nodo2 CASCADE;

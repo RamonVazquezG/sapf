@@ -1,98 +1,89 @@
 # Despliegue Distribuido en 3 Máquinas con Docker + Tailscale VPN
 
-Cada subcarpeta es **100 % independiente**: puedes comprimir y enviar una carpeta distinta a cada compañero para desplegar cada nodo en su propia computadora y conectarlos por **Tailscale**.
+Topología configurada con las **IPs reales de Tailscale**:
 
-| Carpeta | Máquina | Rol | Base de datos | Consultas compatibles |
-| :--- | :--- | :--- | :--- | :--- |
-| `nodo1-ingenieria/` | **PC 1** | Facultad de Ingeniería | `faculty_ingenieria_db` | `AlternativasConsulta1.sql` |
-| `nodo2-medicina/` | **PC 2** | Facultad de Medicina | `faculty_medicina_db` | `AlternativasConsulta2.sql` |
-| `nodo3-central-derecho/` | **PC 3** | Sede Central (`catalog_db`) + Derecho | `catalog_db` | `AlternativasConsulta3.sql` |
-
----
-
-## Paso 1 — Red Malla Tailscale (en las 3 PCs)
-
-1. Instalar **Tailscale** en PC 1, PC 2 y PC 3 e iniciar sesión en la misma *tailnet*.
-2. Obtener la IP de cada computadora con:
-   ```bash
-   tailscale ip -4
-   ```
-   Anotar las 3 IPs (`NODO1_IP`, `NODO2_IP`, `NODO3_IP`).
-3. Confirmar conectividad entre máquinas (`tailscale ping <IP_OTRA_PC>`).
-4. En el firewall de cada PC, permitir el puerto `5432/TCP` en la interfaz de Tailscale (`tailscale0` / rango `100.64.0.0/10`).
+| Carpeta | Máquina | IP Tailscale | Base de datos | Puerto | Consultas |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `nodo1-ingenieria/` | **PC 1** | `100.104.58.102` | `faculty_ingenieria_db` | `5432` | `AlternativasConsulta1.sql` |
+| `nodo2-medicina/` | **PC 2** | `100.133.55.24` | `faculty_medicina_db` | `5432` | `AlternativasConsulta2.sql` |
+| `nodo3-central-derecho/` | **PC 3 (Tú)** | `100.99.227.13` | `catalog_db` | `5432` | `AlternativasConsulta3.sql` |
 
 ---
 
-## Paso 2 — Levantar cada nodo con Docker (cada compañero en su carpeta)
+## Requisitos en las 3 computadoras (antes de empezar)
 
-En **cada PC**, entrar a su carpeta asignada:
+1. **Docker** (Docker Engine en Linux o Docker Desktop en Windows/macOS) instalado y corriendo.
+2. **Tailscale** instalado, activo y conectado a la **misma *tailnet*** en las 3 PCs.
+   - Probar conectividad desde PC 3:
+     ```bash
+     tailscale ping 100.104.58.102
+     tailscale ping 100.133.55.24
+     ```
+3. **Puerto `5432` libre en las 3 PCs:**
+   - Si en alguna máquina hay un PostgreSQL local u otro contenedor usando el `5432` (por ejemplo `books_heaven_db`), detenerlo antes de levantar el nodo.
+4. **Firewall abierto para el puerto `5432/TCP` en la red Tailscale (`100.64.0.0/10`):**
+   - **Linux (UFW):**
+     ```bash
+     sudo ufw allow in on tailscale0 to any port 5432 proto tcp
+     ```
+   - **Windows (PowerShell como Administrador):**
+     ```powershell
+     New-NetFirewallRule -DisplayName "SAPF PostgreSQL Tailscale" -Direction Inbound -Protocol TCP -LocalPort 5432 -RemoteAddress 100.64.0.0/10 -Action Allow
+     ```
+   - **macOS:** permitir conexiones entrantes para Docker Desktop si el firewall está activo.
+
+> **Nota sobre `TAILSCALE_IP` en `.env`:** Dejar `TAILSCALE_IP=0.0.0.0` (valor por defecto) es lo más compatible, especialmente si algún compañero usa Docker Desktop en Windows/macOS. El firewall restringe el acceso únicamente a Tailscale (`100.64.0.0/10`).
+
+---
+
+## Paso 1 — Levantar cada contenedor (en paralelo en las 3 PCs)
+
+Cada persona entra a su carpeta y ejecuta:
 
 ```bash
-cp .env.example .env
-# (Opcional recomendado) Editar .env y poner TAILSCALE_IP=<su IP de tailscale>
 docker compose up -d --wait
 ```
 
-Los scripts dentro de `init/` se ejecutan automáticamente al iniciar el contenedor por primera vez, creando el esquema fragmentado, las vistas `students_acad` / `students_admin` y las restricciones `CHECK (faculty_id = '<slug>')`.
-
 ---
 
-## Paso 3 — Configurar `postgres_fdw` entre los 3 nodos
+## Paso 2 — Configurar `postgres_fdw` (cuando los 3 contenedores estén arriba)
 
-Una vez que los 3 contenedores estén arriba, ejecutar el script FDW correspondiente reemplazando las IPs por las reales de Tailscale:
-
-### En PC 3 (Nodo 3 — Sede Central + Derecho):
+### En PC 3 (`100.99.227.13` — dentro de `nodo3-central-derecho/`):
 ```bash
-docker exec -i sapf_nodo3_central_derecho psql -U postgres -d catalog_db \
-  -v nodo1_ip=100.64.0.1 \
-  -v nodo2_ip=100.64.0.2 \
-  -v nodo3_ip=100.64.0.3 \
-  -v nodo1_pass=postgres_password \
-  -v nodo2_pass=postgres_password \
-  < fdw_nodo3.sql
+docker exec -i sapf_nodo3_central_derecho psql -U postgres -d catalog_db < fdw_nodo3.sql
 ```
 
-### En PC 1 (Nodo 1 — Ingeniería):
+### En PC 1 (`100.104.58.102` — dentro de `nodo1-ingenieria/`):
 ```bash
-docker exec -i sapf_nodo1_ingenieria psql -U postgres -d faculty_ingenieria_db \
-  -v nodo3_ip=100.64.0.3 \
-  -v nodo3_port=5432 \
-  -v nodo3_pass=root_password \
-  < fdw_nodo1.sql
+docker exec -i sapf_nodo1_ingenieria psql -U postgres -d faculty_ingenieria_db < fdw_nodo1.sql
 ```
 
-### En PC 2 (Nodo 2 — Medicina):
+### En PC 2 (`100.133.55.24` — dentro de `nodo2-medicina/`):
 ```bash
-docker exec -i sapf_nodo2_medicina psql -U postgres -d faculty_medicina_db \
-  -v nodo3_ip=100.64.0.3 \
-  -v nodo3_port=5432 \
-  -v nodo3_pass=root_password \
-  < fdw_nodo2.sql
+docker exec -i sapf_nodo2_medicina psql -U postgres -d faculty_medicina_db < fdw_nodo2.sql
 ```
 
 ---
 
-## Paso 4 — Conectar Next.js y poblar datos de demostración
+## Paso 3 — Conectar Next.js y poblar los 3 nodos (desde PC 3)
 
-En la computadora donde corra la aplicación **Next.js (`sapf`)**:
+En la raíz del repositorio `sapf`:
 
-1. Editar `.env.local` apuntando al Nodo 3 por Tailscale:
+1. Configurar `.env.local`:
    ```env
-   CATALOG_DATABASE_URL=postgres://postgres:root_password@<NODO3_IP>:5432/catalog_db
+   CATALOG_DATABASE_URL=postgres://postgres:root_password@100.99.227.13:5432/catalog_db
    ```
-2. Poblar los 3 nodos (incluye `BD-301`, `BDD-161`, `MED-205` y sesiones en `2026-12-03` y `2026-12-06`):
+2. Poblar los 3 nodos remotos y arrancar la app:
    ```bash
    pnpm run seed
    pnpm dev
    ```
-3. Verificar salud de los 3 nodos en `http://localhost:3000/admin/nodos`.
+3. Abrir `http://localhost:3000/admin/nodos` y confirmar que **Ingeniería (`100.104.58.102`)**, **Medicina (`100.133.55.24`)** y **Derecho (`100.99.227.13`)** aparecen **En línea**.
 
 ---
 
-## Paso 5 — Ejecutar los Queries Distribuidos y sus Alternativas
+## Paso 4 — Ejecutar los Queries Distribuidos
 
-- **En PC 1 (`faculty_ingenieria_db`):** ejecutar `db/Querys Distribuidos/AlternativasConsulta1.sql`
-- **En PC 2 (`faculty_medicina_db`):** ejecutar `db/Querys Distribuidos/AlternativasConsulta2.sql`
-- **En PC 3 (`catalog_db`):** ejecutar `db/Querys Distribuidos/AlternativasConsulta3.sql`
-
-> Descomenta `EXPLAIN (ANALYZE, BUFFERS, VERBOSE)` en cada alternativa para comparar tiempos y el `Remote SQL` transferido por la VPN Tailscale.
+- **En PC 1 (`100.104.58.102`):** `AlternativasConsulta1.sql` contra `sapf_nodo1_ingenieria` (`faculty_ingenieria_db`).
+- **En PC 2 (`100.133.55.24`):** `AlternativasConsulta2.sql` contra `sapf_nodo2_medicina` (`faculty_medicina_db`).
+- **En PC 3 (`100.99.227.13`):** `AlternativasConsulta3.sql` contra `sapf_nodo3_central_derecho` (`catalog_db`).
