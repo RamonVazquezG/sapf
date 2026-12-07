@@ -4,6 +4,20 @@ import path from "node:path";
 import { crearPoolParaFacultad, getFacultyDbPool } from "./nodeResolver";
 import { listarFacultades, type Facultad } from "./catalog";
 
+// Tablas del nodo de facultad que requieren restricción CHECK (faculty_id = '<slug>')
+// para garantizar la regla formal de disjunción en la fragmentación horizontal.
+const TABLAS_FRAGMENTADAS = [
+  "degree_programs",
+  "professors_academic",
+  "groups",
+  "subjects",
+  "group_subjects",
+  "students_academic",
+  "student_enrollments",
+  "attendance_sessions",
+  "attendance_records",
+] as const;
+
 /**
  * Lee el esquema SQL idempotente que se replica en cada nodo de facultad.
  */
@@ -12,15 +26,38 @@ async function leerEsquemaFacultad(): Promise<string> {
 }
 
 /**
- * Aplica (o re-aplica) el esquema de facultad sobre un nodo concreto.
+ * Construye el SQL idempotente para aplicar la restricción CHECK (faculty_id = '<slug>')
+ * en todas las tablas fragmentadas de un nodo de facultad.
+ */
+export function sqlRestriccionesDisjuncion(facultySlug: string): string {
+  if (!/^[a-z0-9-]+$/.test(facultySlug)) {
+    throw new Error(`Slug de facultad inválido para restricción CHECK: "${facultySlug}"`);
+  }
+  return TABLAS_FRAGMENTADAS.map(
+    (tabla) => `
+DO $$ BEGIN
+  ALTER TABLE ${tabla}
+    ADD CONSTRAINT chk_${tabla}_faculty_id CHECK (faculty_id = '${facultySlug}');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;`
+  ).join("\n");
+}
+
+/**
+ * Aplica (o re-aplica) el esquema de facultad y las restricciones de disjunción
+ * horizontal sobre un nodo concreto.
  * Se usa al registrar una nueva facultad desde el panel administrativo.
  */
 export async function migrarNodoFacultad(
-  conexion: Pick<Facultad, "db_host" | "db_port" | "db_name" | "db_user" | "db_password">
+  conexion: Pick<Facultad, "db_host" | "db_port" | "db_name" | "db_user" | "db_password">,
+  facultySlug?: string
 ): Promise<void> {
   const pool = crearPoolParaFacultad(conexion);
   try {
     await pool.query(await leerEsquemaFacultad());
+    if (facultySlug) {
+      await pool.query(sqlRestriccionesDisjuncion(facultySlug));
+    }
   } finally {
     await pool.end();
   }

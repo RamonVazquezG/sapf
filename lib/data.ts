@@ -1,9 +1,10 @@
 import "server-only";
 import { connection } from "next/server";
+import { getCatalogPool } from "./db/catalog";
 import { getFacultyDbPool } from "./db/nodeResolver";
 
-// Capa de acceso a datos de los nodos de facultad.
-// Todas las consultas reciben el slug de la facultad para enrutar al nodo correcto.
+// Capa de acceso a datos distribuida (nodos de facultad + fragmentos verticales en catalog_db).
+// Todas las consultas reciben el slug de la facultad para enrutar al nodo correspondiente.
 
 export type EstadoAsistencia = "PRESENTE" | "AUSENTE" | "RETARDO" | "JUSTIFICADO";
 export const ESTADOS: EstadoAsistencia[] = ["PRESENTE", "AUSENTE", "RETARDO", "JUSTIFICADO"];
@@ -11,8 +12,38 @@ export const ESTADOS: EstadoAsistencia[] = ["PRESENTE", "AUSENTE", "RETARDO", "J
 export type Carrera = { id: string; code: string; name: string; total_grupos: number };
 export type Grupo = { id: string; degree_program_id: string; code: string; academic_term: string; programa: string };
 export type Materia = { id: string; code: string; name: string; credits: number };
-export type Profesor = { id: string; employee_number: string; first_name: string; last_name: string; email: string };
-export type Alumno = { id: string; enrollment_number: string; first_name: string; last_name: string; email: string };
+
+/** Fragmento vertical académico de un profesor (reside en el nodo de su facultad). */
+export type ProfesorAcademico = {
+  id: string;
+  employee_number: string;
+  first_name: string;
+  last_name: string;
+};
+
+/** Perfil reconstruido de un profesor (fragmento académico + fragmento vertical de contacto en Nodo 3). */
+export type Profesor = ProfesorAcademico & {
+  email: string;
+  phone: string | null;
+  office_location: string | null;
+};
+
+/** Fragmento vertical académico de un alumno (reside en el nodo de su facultad). */
+export type AlumnoAcademico = {
+  id: string;
+  enrollment_number: string;
+  first_name: string;
+  last_name: string;
+};
+
+/** Perfil reconstruido de un alumno (fragmento académico + fragmento vertical de contacto en Nodo 3). */
+export type Alumno = AlumnoAcademico & {
+  email: string;
+  phone: string | null;
+  address: string | null;
+  emergency_contact: string | null;
+};
+
 export type MateriaGrupo = {
   id: string;
   group_id: string;
@@ -84,14 +115,84 @@ export function listarMaterias(f: string) {
   return q<Materia>(f, "SELECT id, code, name, credits FROM subjects ORDER BY code");
 }
 
-/** Lista profesores. */
-export function listarProfesores(f: string) {
-  return q<Profesor>(f, "SELECT id, employee_number, first_name, last_name, email FROM professors ORDER BY last_name, first_name");
+/**
+ * Lista profesores reconstruyendo su fragmento híbrido mediante estrategia de semijunta:
+ * 1. Obtiene el fragmento académico desde el nodo de la facultad.
+ * 2. Envía únicamente el arreglo de UUIDs (16 B c/u) al Nodo 3 (catalog_db) para recuperar
+ *    los datos de contacto (email, phone, office_location).
+ */
+export async function listarProfesores(f: string): Promise<Profesor[]> {
+  const academicos = await q<ProfesorAcademico>(
+    f,
+    "SELECT id, employee_number, first_name, last_name FROM professors_academic ORDER BY last_name, first_name"
+  );
+  if (academicos.length === 0) return [];
+
+  // Semijunta hacia Nodo 3 (catalog_db): proyectamos solo los UUIDs necesarios
+  const ids = academicos.map((p) => p.id);
+  const { rows: contactos } = await getCatalogPool().query<{
+    professor_id: string;
+    email: string;
+    phone: string | null;
+    office_location: string | null;
+  }>(
+    `SELECT professor_id, email, phone, office_location
+       FROM professors_contact
+      WHERE professor_id = ANY($1::uuid[])`,
+    [ids]
+  );
+
+  const mapaContacto = new Map(contactos.map((c) => [c.professor_id, c]));
+  return academicos.map((p) => {
+    const c = mapaContacto.get(p.id);
+    return {
+      ...p,
+      email: c?.email ?? "—",
+      phone: c?.phone ?? null,
+      office_location: c?.office_location ?? null,
+    };
+  });
 }
 
-/** Lista alumnos. */
-export function listarAlumnos(f: string) {
-  return q<Alumno>(f, "SELECT id, enrollment_number, first_name, last_name, email FROM students ORDER BY last_name, first_name");
+/**
+ * Lista alumnos reconstruyendo su fragmento híbrido mediante estrategia de semijunta:
+ * 1. Obtiene el fragmento académico desde el nodo de la facultad.
+ * 2. Envía únicamente el arreglo de UUIDs (16 B c/u) al Nodo 3 (catalog_db) para recuperar
+ *    los datos de contacto (email, phone, address, emergency_contact).
+ */
+export async function listarAlumnos(f: string): Promise<Alumno[]> {
+  const academicos = await q<AlumnoAcademico>(
+    f,
+    "SELECT id, enrollment_number, first_name, last_name FROM students_academic ORDER BY last_name, first_name"
+  );
+  if (academicos.length === 0) return [];
+
+  // Semijunta hacia Nodo 3 (catalog_db): proyectamos solo los UUIDs necesarios
+  const ids = academicos.map((a) => a.id);
+  const { rows: contactos } = await getCatalogPool().query<{
+    student_id: string;
+    email: string;
+    phone: string | null;
+    address: string | null;
+    emergency_contact: string | null;
+  }>(
+    `SELECT student_id, email, phone, address, emergency_contact
+       FROM students_contact
+      WHERE student_id = ANY($1::uuid[])`,
+    [ids]
+  );
+
+  const mapaContacto = new Map(contactos.map((c) => [c.student_id, c]));
+  return academicos.map((a) => {
+    const c = mapaContacto.get(a.id);
+    return {
+      ...a,
+      email: c?.email ?? "—",
+      phone: c?.phone ?? null,
+      address: c?.address ?? null,
+      emergency_contact: c?.emergency_contact ?? null,
+    };
+  });
 }
 
 const SELECT_MATERIA_GRUPO = `
@@ -104,7 +205,7 @@ const SELECT_MATERIA_GRUPO = `
     JOIN subjects s ON s.id = gs.subject_id
     JOIN groups g ON g.id = gs.group_id
     JOIN degree_programs p ON p.id = g.degree_program_id
-    LEFT JOIN professors pr ON pr.id = gs.professor_id`;
+    LEFT JOIN professors_academic pr ON pr.id = gs.professor_id`;
 
 /** Lista asignaciones materia-grupo, opcionalmente de un grupo concreto. */
 export function listarMateriasGrupo(f: string, grupoId?: string) {
@@ -121,12 +222,15 @@ export async function obtenerMateriaGrupo(f: string, id: string) {
   return r[0] ?? null;
 }
 
-/** Lista los alumnos inscritos en una materia-grupo. */
+/**
+ * Lista los alumnos inscritos en una materia-grupo (consulta 100% local en el nodo de facultad
+ * para que el pase de lista diario no dependa del Nodo 3).
+ */
 export function listarInscritos(f: string, materiaGrupoId: string) {
-  return q<Alumno>(
+  return q<AlumnoAcademico>(
     f,
-    `SELECT st.id, st.enrollment_number, st.first_name, st.last_name, st.email
-       FROM student_enrollments se JOIN students st ON st.id = se.student_id
+    `SELECT st.id, st.enrollment_number, st.first_name, st.last_name
+       FROM student_enrollments se JOIN students_academic st ON st.id = se.student_id
       WHERE se.group_subject_id = $1 ORDER BY st.last_name, st.first_name`,
     [materiaGrupoId]
   );
@@ -143,7 +247,7 @@ export type Sesion = {
   justificados: number;
 };
 
-/** Lista las sesiones de una materia-grupo con el resumen de estados. */
+/** Lista las sesiones de una materia-grupo con el resumen de estados (consulta 100% local). */
 export function listarSesiones(f: string, materiaGrupoId: string) {
   return q<Sesion>(
     f,
@@ -155,14 +259,14 @@ export function listarSesiones(f: string, materiaGrupoId: string) {
             COUNT(*) FILTER (WHERE r.status = 'JUSTIFICADO')::int AS justificados
        FROM attendance_sessions s
        LEFT JOIN attendance_records r ON r.session_id = s.id
-       LEFT JOIN professors pr ON pr.id = s.signed_off_by
+       LEFT JOIN professors_academic pr ON pr.id = s.signed_off_by
       WHERE s.group_subject_id = $1
       GROUP BY s.id, pr.id ORDER BY s.session_date DESC`,
     [materiaGrupoId]
   );
 }
 
-export type ResumenAlumno = Alumno & {
+export type ResumenAlumno = AlumnoAcademico & {
   presentes: number;
   ausentes: number;
   retardos: number;
@@ -172,13 +276,13 @@ export type ResumenAlumno = Alumno & {
 };
 
 /**
- * Calcula el porcentaje de asistencia por alumno en una materia-grupo.
+ * Calcula el porcentaje de asistencia por alumno en una materia-grupo (consulta 100% local).
  * Regla: PRESENTE y JUSTIFICADO cuentan como asistencia completa, RETARDO cuenta como asistencia.
  */
 export function resumenPorAlumno(f: string, materiaGrupoId: string) {
   return q<ResumenAlumno>(
     f,
-    `SELECT st.id, st.enrollment_number, st.first_name, st.last_name, st.email,
+    `SELECT st.id, st.enrollment_number, st.first_name, st.last_name,
             COUNT(r.id) FILTER (WHERE r.status = 'PRESENTE')::int AS presentes,
             COUNT(r.id) FILTER (WHERE r.status = 'AUSENTE')::int AS ausentes,
             COUNT(r.id) FILTER (WHERE r.status = 'RETARDO')::int AS retardos,
@@ -187,7 +291,7 @@ export function resumenPorAlumno(f: string, materiaGrupoId: string) {
             CASE WHEN COUNT(r.id) = 0 THEN NULL
                  ELSE ROUND(100.0 * COUNT(r.id) FILTER (WHERE r.status <> 'AUSENTE') / COUNT(r.id), 1)::float END AS porcentaje
        FROM student_enrollments se
-       JOIN students st ON st.id = se.student_id
+       JOIN students_academic st ON st.id = se.student_id
        LEFT JOIN attendance_sessions s ON s.group_subject_id = se.group_subject_id
        LEFT JOIN attendance_records r ON r.session_id = s.id AND r.student_id = st.id
       WHERE se.group_subject_id = $1
